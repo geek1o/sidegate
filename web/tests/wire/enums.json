@@ -84,6 +84,7 @@
     "malformed",
     "missingTag",
     "mixedFormats",
+    "mixedProxySettings",
     "nameMissing",
     "nameTaken",
     "nameTooLong",

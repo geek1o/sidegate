@@ -36,13 +36,14 @@ import (
 )
 
 // Settings is what the owner sets apart from slots, sources and groups: retention, update checks
-// and the LAN DNS mode. A stored body decodes over DefaultSettings,
+// and the local DNS and proxy services. A stored body decodes over DefaultSettings,
 // so a field a later release added reads as its default. A source with no interval of its own or its
 // provider's refreshes every fetch.DefaultRefresh.
 type Settings struct {
-	AnalyticsRetentionDays int                `json:"analyticsRetentionDays"`
-	CheckForUpdates        bool               `json:"checkForUpdates"`
-	FakeDNS                domain.DNSSettings `json:"fakeDNS,omitzero"`
+	AnalyticsRetentionDays int                       `json:"analyticsRetentionDays"`
+	CheckForUpdates        bool                      `json:"checkForUpdates"`
+	FakeDNS                domain.DNSSettings        `json:"fakeDNS,omitzero"`
+	MixedProxy             domain.MixedProxySettings `json:"mixedProxy,omitzero"`
 }
 
 // MinRetentionDays and MaxRetentionDays bound AnalyticsRetentionDays.
@@ -1150,6 +1151,13 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	for _, ref := range c.tests {
 		include(ref)
 	}
+	mixed := c.state.settings.MixedProxy
+	var mixedServer domain.ServerRef
+	if mixed.Enabled {
+		if lineage, ok := c.world.catalogue.Lookup(mixed.Server); ok && lineage.Presence == domain.Present && include(lineage.Ref) {
+			mixedServer = lineage.Ref
+		}
+	}
 	var targets []gateway.SlotTarget
 	var removals []domain.Slot
 	var key strings.Builder
@@ -1209,9 +1217,13 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	if c.state.settings.FakeDNS.Enabled {
 		fmt.Fprintf(&key, "dns %+v\n", c.state.settings.FakeDNS)
 	}
+	if mixed.Enabled {
+		fmt.Fprintf(&key, "mixed %+v %v\n", mixed, mixedServer)
+	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope).WithDNS(c.state.settings.FakeDNS), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope).WithDNS(c.state.settings.FakeDNS).
+		WithMixedProxy(mixed, mixedServer), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.

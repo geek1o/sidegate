@@ -259,6 +259,7 @@ export const REFUSAL_WORDS = {
   get originFixed() { return t("refusal.originFixed") },
   get retentionRange() { return t("refusal.retentionRange") },
   get dnsSettings() { return t("refusal.dnsSettings") },
+  get mixedProxySettings() { return t("refusal.mixedProxySettings") },
   get noUsableServers() { return t("refusal.noUsableServers") },
   get unreadableText() { return t("refusal.unreadableText") },
   get badPattern() { return t("refusal.badPattern") },

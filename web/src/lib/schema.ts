@@ -847,8 +847,18 @@ export const FakeDNS = z.strictObject({
 })
 export type FakeDNS = z.infer<typeof FakeDNS>
 
+export const MixedProxy = z.strictObject({
+  enabled: z.boolean(),
+  listen: z.string(),
+  port: z.number().int().min(0).max(65535),
+  server: LineageId.or(z.literal("")),
+})
+export type MixedProxy = z.infer<typeof MixedProxy>
+
 /** The stored settings and their revision, which a PUT of Settings names in If-Match. */
-export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), fakeDNS: FakeDNS.optional(), revision: Count })
+export const SettingsView = Settings.extend({
+  checkForUpdates: z.boolean(), fakeDNS: FakeDNS.optional(), mixedProxy: MixedProxy.optional(), revision: Count,
+})
 export type SettingsView = z.infer<typeof SettingsView>
 
 /** Who is signed in, the daemon's CSRF token, and the build that answers: its version, a tag such as "v0.1.0" or "dev-…" from a

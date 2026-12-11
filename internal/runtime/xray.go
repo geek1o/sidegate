@@ -164,6 +164,7 @@ func leads(rules []routeRule, tags []string) bool {
 
 type corePlan struct {
 	DNS      domain.DNSSettings
+	Mixed    mixedPlan
 	Servers  map[domain.ServerRef]domain.Server
 	Slots    []coreSlot                         // Serving slots only.
 	Probes   []domain.ServerRef                 // Installed and published in Topology.
@@ -686,6 +687,9 @@ func renderInbounds(want corePlan, sockets string) []obj {
 	if want.DNS.Enabled {
 		inbounds = append(inbounds, dnsInbound(want.DNS))
 	}
+	if want.Mixed.listen.IsValid() {
+		inbounds = append(inbounds, want.Mixed.inbound())
+	}
 	for _, s := range want.Slots {
 		for _, n := range slotNetworks {
 			inbounds = append(inbounds, slotInbound(s, n.name))
@@ -735,11 +739,14 @@ func renderRouting(want corePlan) obj {
 			balancers = append(balancers, obj{"tag": balancerTag(r.key), "selector": []string{servedTag(r.selection)}, "strategy": obj{"type": "random"}})
 		}
 	}
-	return obj{"domainStrategy": "AsIs", "rules": append(rules, renderProbeRules(want)...), "balancers": balancers}
+	return obj{"domainStrategy": "AsIs", "rules": append(rules, renderHotRules(want)...), "balancers": balancers}
 }
 
-func renderProbeRules(want corePlan) []obj {
+func renderHotRules(want corePlan) []obj {
 	var rules []obj
+	if want.Mixed.listen.IsValid() {
+		rules = append(rules, want.Mixed.routing())
+	}
 	for _, ref := range want.probeUsers() {
 		rules = append(rules, obj{"ruleTag": probeEmail(ref), "inboundTag": []string{probeTag},
 			"user": []string{probeEmail(ref)}, "outboundTag": outboundTag(ref)})
@@ -829,6 +836,9 @@ func (p corePlan) rules() []routeRule {
 	for _, s := range p.sorted() {
 		out = append(out, s.shown(s.lists()).rules(s.ID)...)
 	}
+	if p.Mixed.listen.IsValid() {
+		out = append(out, p.Mixed.route())
+	}
 	for _, ref := range p.probeUsers() {
 		out = append(out, routeRule{RuleTag: probeEmail(ref), Outbound: outboundTag(ref)})
 	}
@@ -837,9 +847,11 @@ func (p corePlan) rules() []routeRule {
 
 func isProbeRule(tag string) bool { return strings.HasPrefix(tag, "p.") }
 
-// slotRules is every rule but the probe rules, which is what a whole rewrite owns.
+// slotRules excludes rules maintained individually by the worker.
 func slotRules(rules []routeRule) []routeRule {
-	return slices.DeleteFunc(slices.Clone(rules), func(r routeRule) bool { return isProbeRule(r.RuleTag) })
+	return slices.DeleteFunc(slices.Clone(rules), func(r routeRule) bool {
+		return isProbeRule(r.RuleTag) || strings.HasPrefix(r.RuleTag, mixedPrefix)
+	})
 }
 
 // renderOutbounds renders refs' closures. Shared candidates appear once.

@@ -5,7 +5,7 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
   ChangeEvent, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
-  type CheckForUpdates, type FakeDNS, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  type CheckForUpdates, type FakeDNS, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type MixedProxy, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -462,6 +462,7 @@ export const actions = {
   }),
   settings: { control: control("settings"), method: "PUT", path: "api/settings", body: whole, settles: "settings", answer: SettingsView } satisfies Action<Settings, SettingsView>,
   fakeDNS: { control: control("fake-dns"), method: "PUT", path: "api/settings/fake-dns", body: whole, settles: "settings", answer: SettingsView } satisfies Action<FakeDNS, SettingsView>,
+  mixedProxy: { control: control("mixed-proxy"), method: "PUT", path: "api/settings/mixed-proxy", body: whole, settles: "settings", answer: SettingsView } satisfies Action<MixedProxy, SettingsView>,
   /** About's box: the update check on or off, at once, apart from Retention's Save. */
   checkForUpdates: { control: control("check-for-updates"), method: "PUT", path: "api/settings/check-for-updates", body: whole<CheckForUpdates>, settles: "settings", answer: SettingsView } satisfies Action<CheckForUpdates, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */

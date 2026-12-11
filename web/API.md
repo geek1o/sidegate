@@ -119,6 +119,8 @@ Settings always exist, so their PUT is always a replace. `checkForUpdates` says 
 
 `PUT api/settings/fake-dns` replaces only the FakeIP DNS settings under the shared settings revision. Its body has `enabled` (boolean), `listen` (gateway LAN IPv4), `clients` (client IPv4 CIDR), `upstream` (DNS IP or URL) and `domains` (newline-delimited DNS suffixes). It returns `SettingsView`, which includes the saved values under the optional `fakeDNS` key. A missing key means the feature is off. Invalid settings return `422 dnsSettings`. A successful save records intent and the runtime applies it on its next pass.
 
+`PUT api/settings/mixed-proxy` replaces the mixed proxy settings under the same revision. Its body has `enabled` (boolean), `listen` (gateway LAN IPv4), `port` (TCP port, 1024–65535 when enabled) and `server` (one catalogue server ID when enabled). It returns `SettingsView` with the optional `mixedProxy` settings. A missing key means the proxy is off. Invalid settings and a server removed from the catalogue return `422`.
+
 A `412` names the revision stored at the moment of the refusal, because a later read may find a third writer's revision instead. It does so in the body and in `ETag`:
 
 ```

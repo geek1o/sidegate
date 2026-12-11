@@ -243,6 +243,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
 	write("PUT "+base+"api/settings/fake-dns", parsePutDNS)
+	write("PUT "+base+"api/settings/mixed-proxy", parsePutMixedProxy)
 	write("PUT "+base+"api/settings/check-for-updates", parseCheckForUpdates)
 	mux.Handle("PUT "+base+"api/unifi/key", w.unifiKey())
 	write("PUT "+base+"api/slots/{id}", parsePutSlot)

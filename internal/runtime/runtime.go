@@ -100,6 +100,7 @@ type Plan struct {
 	removals   []domain.Slot
 	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
 	dns        domain.DNSSettings
+	mixed      mixedTarget
 }
 
 // NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
@@ -181,6 +182,13 @@ func (p Plan) WithHost(scope domain.HostScope) Plan {
 
 func (p Plan) WithDNS(settings domain.DNSSettings) Plan {
 	p.dns = settings
+	return p
+}
+
+func (p Plan) WithMixedProxy(settings domain.MixedProxySettings, server domain.ServerRef) Plan {
+	if settings.Enabled {
+		p.mixed = mixedTarget{settings: settings, server: server}
+	}
 	return p
 }
 
@@ -901,13 +909,15 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	owners, ownersErr := plan.hostOwners()
 	spec := w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, !cp.empty()))
 	have := w.kernel.observe(ctx, spec)
+	var mixedErr error
+	cp.Mixed, mixedErr = plan.mixed.plan(have.interfaces, cp)
 	core := coreObservation{readErr: adoptErr}
 	if adoptErr == nil {
 		core = c.read(ctx, cp)
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
-	problems := []error{judgeErr, ownersErr, relayErr, have.readErr, core.readErr}
+	problems := []error{judgeErr, ownersErr, relayErr, mixedErr, have.readErr, core.readErr}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("every gate closed: state unread for over %s", readBound))
 	}

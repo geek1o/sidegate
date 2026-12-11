@@ -313,7 +313,10 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 	if err := c.x.syncGeo(want); err != nil {
 		return obs, steps, err
 	}
-	config, err := c.x.config(want)
+	// The optional LAN listener is installed hot, so a port conflict never keeps the core from starting.
+	startup := want
+	startup.Mixed = mixedPlan{}
+	config, err := c.x.config(startup)
 	if err != nil {
 		return obs, nil, err
 	}
@@ -501,7 +504,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			steps = append(steps, routingStep)
 		}
 	} else {
-		did, err := c.probeRules(ctx, want, obs)
+		did, err := c.hotRules(ctx, want, obs)
 		steps = append(steps, did...)
 		if err != nil {
 			errs, rewritten = append(errs, err), false
@@ -549,6 +552,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	keepIn := map[string]bool{apiTag: true, probeTag: true}
 	if want.DNS.Enabled {
 		keepIn[dnsTag(want.DNS)] = true
+	}
+	if want.Mixed.listen.IsValid() {
+		keepIn[want.Mixed.tag()] = true
 	}
 	for _, s := range want.Slots {
 		for _, t := range listeners(s.ID, s.sniffs()) {
@@ -644,12 +650,12 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 	return steps, errors.Join(errs...)
 }
 
-// probeRules adds the probe rules want has and the core lacks, and removes the ones it holds that want
+// hotRules adds independently managed rules want has and the core lacks, and removes the ones it holds that want
 // doesn't, each by its tag, so nothing else in the routing moves. Every other rule but a planned slot's,
 // which a rewrite owns, goes too: it is no plan's. One with no tag can't be named, and the rewrite its
 // slots then owe drops it. A plan's changes go in one call each way. A stale rule goes first, since one
 // of the same tag may be what replaces it.
-func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObservation) ([]string, error) {
+func (c *corePass) hotRules(ctx context.Context, want corePlan, obs coreObservation) ([]string, error) {
 	var steps, stale []string
 	var missing []obj
 	wanted, held, leaving := setOf(want.rules()), setOf(obs.rules), map[string]bool{}
@@ -665,7 +671,7 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 		stale = append(stale, r.RuleTag)
 		leaving[r.RuleTag] = true
 	}
-	for _, r := range renderProbeRules(want) {
+	for _, r := range renderHotRules(want) {
 		tag, outbound := r["ruleTag"].(string), r["outboundTag"].(string)
 		if leaving[tag] || !held[routeRule{RuleTag: tag, Outbound: outbound}] {
 			missing = append(missing, r)
@@ -690,7 +696,12 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 			return steps, err
 		}
 		for _, r := range missing {
-			steps = append(steps, "core add probe rule "+r["ruleTag"].(string))
+			tag := r["ruleTag"].(string)
+			if isProbeRule(tag) {
+				steps = append(steps, "core add probe rule "+tag)
+			} else {
+				steps = append(steps, "core add rule "+tag)
+			}
 		}
 	}
 	return steps, nil

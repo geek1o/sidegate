@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { MixedProxyForm } from "@/components/mixed-proxy"
 import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
@@ -433,7 +434,7 @@ function About({ state }: { state: Read<View> }) {
 }
 
 /** The key's Save and Retention's, which Keep editing falls back to. */
-const SAVES = [actions.unifiKey.control, actions.settings.control, actions.fakeDNS.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+const SAVES = [actions.unifiKey.control, actions.settings.control, actions.fakeDNS.control, actions.mixedProxy.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
 
 /** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
  * choice last in, or else a Save. */
@@ -443,10 +444,11 @@ export function SettingsPage() {
   /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
    * key field as the read lands. */
   const recovered = useRecovered(state.state, keyFieldBack)
-  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null; dns: (() => void) | null }>({ key: null, retention: null, dns: null })
+  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null; dns: (() => void) | null; mixed: (() => void) | null }>({ key: null, retention: null, dns: null, mixed: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
   const onDNS = useCallback<OnDraft>((discard) => { drafts.current.dns = discard }, [])
+  const onMixed = useCallback<OnDraft>((discard) => { drafts.current.mixed = discard }, [])
   const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
@@ -454,6 +456,7 @@ export function SettingsPage() {
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
       {settings.state === "read" && <FakeDNSForm onDraft={onDNS} />}
+      {settings.state === "read" && <MixedProxyForm state={state} onDraft={onMixed} />}
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
       <About state={state} />

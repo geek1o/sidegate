@@ -112,6 +112,7 @@ const (
 	RefusedOriginFixed    Reason = "originFixed"
 	RefusedRetentionRange Reason = "retentionRange"
 	RefusedDNSSettings    Reason = "dnsSettings"
+	RefusedMixedProxy     Reason = "mixedProxySettings"
 	RefusedKeyRefused     Reason = "keyRefused"   // UniFi refused the API key the owner sent.
 	RefusedNotAnswering   Reason = "notAnswering" // UniFi didn't answer a try of the key the owner sent.
 	RefusedNoServers      Reason = "noUsableServers"

@@ -34,7 +34,7 @@ func (s DNSSettings) Normalize() (DNSSettings, error) {
 		return s, fmt.Errorf("enter a private IPv4 address assigned to the gateway")
 	}
 	clients, err := netip.ParsePrefix(s.Clients)
-	if err != nil || !clients.Addr().Is4() || !privatePrefix(clients.Masked()) {
+	if err != nil || !PrivateIPv4Prefix(clients) {
 		return s, fmt.Errorf("enter the client network as a private IPv4 CIDR")
 	}
 	s.Clients = clients.Masked().String()
@@ -61,7 +61,12 @@ func (s DNSSettings) Normalize() (DNSSettings, error) {
 	return s, nil
 }
 
-func privatePrefix(p netip.Prefix) bool {
+// PrivateIPv4Prefix reports whether the entire prefix belongs to one RFC 1918 range.
+func PrivateIPv4Prefix(p netip.Prefix) bool {
+	if !p.Addr().Is4() {
+		return false
+	}
+	p = p.Masked()
 	for _, block := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
 		parent := netip.MustParsePrefix(block)
 		if p.Bits() >= parent.Bits() && parent.Contains(p.Addr()) {

@@ -93,6 +93,12 @@ One client IPv4 subnet is supported. For listed domains, A queries get FakeIPs, 
 
 Enabling, disabling or changing the gateway address, client subnet or domain list restarts Xray. Reconnect a client or flush its DNS cache if it retains old FakeIPs. Changing the upstream alone leaves Xray running. To roll back, turn off FakeIP DNS and restore the UniFi policies and DHCP DNS as needed.
 
+### Mixed proxy
+
+In **Settings → Mixed proxy**, enable the HTTP and SOCKS5 proxy, enter the gateway's LAN IPv4 address, choose a TCP port (default `10808`) and select a server from Sidegate's catalogue. Use the same address and port in an HTTP or SOCKS5 client. Use `socks5h` in clients that offer it to resolve names through the proxy.
+
+The listener is for TCP and accepts clients on the selected address's subnet without a separate password. New connections use the selected server once the setting is applied. The proxy works independently of FakeIP and UniFi routing policies.
+
 ## Troubleshooting & recovery
 
 ### Failed or interrupted update
