@@ -159,11 +159,15 @@ type others struct {
 
 func (p corePlan) others(rules []routeRule) others {
 	var o others
+	dnsRules := dnsRouteRules(p)
 	planned := map[domain.SlotID]bool{}
 	for _, s := range p.Slots {
 		planned[s.ID] = true
 	}
 	for _, r := range slotRules(rules) {
+		if slices.Contains(dnsRules, r) {
+			continue
+		}
 		id, ours := ruleSlot(r.RuleTag)
 		o.foreign = o.foreign || !ours
 		o.stale = o.stale || ours && !planned[id]
@@ -313,6 +317,17 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 	if err != nil {
 		return obs, nil, err
 	}
+	if (!obs.Running || obs.elsewhere || obs.dnsChanged(want.DNS)) && want.DNS.Enabled {
+		if !slices.ContainsFunc(obs.inbounds, isDNSInbound) && !obs.elsewhere {
+			if err := checkDNSPort(); err != nil {
+				return obs, nil, err
+			}
+		}
+		env := []string{assetEnv(c.x.geoDir)}
+		if _, err := c.x.runEnv(ctx, env, config.config, c.x.binary, "run", "-test", "-config", "stdin:", "-format", "json"); err != nil {
+			return obs, nil, fmt.Errorf("test Xray DNS configuration: %w", err)
+		}
+	}
 	if !obs.Running {
 		if obs.state.changing() {
 			return obs, nil, fmt.Errorf("core unit is %s", obs.state)
@@ -329,7 +344,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 		rewrite = false // The core just read its routing from the plan.
-	} else if obs.elsewhere {
+	} else if obs.elsewhere || obs.dnsChanged(want.DNS) {
 		// The core listens where this daemon never dials: an older unit started it, without the asset
 		// environment a rule's assets need, or a config an older daemon wrote. One restart puts it on
 		// the unit systemd holds now and on this config.
@@ -347,6 +362,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		rewrite = false
 	}
 
+	rewrite = rewrite || !obs.hasDNSRules(want)
 	did, applyErr := c.hotApply(ctx, want, obs, rewrite)
 	steps = append(steps, did...)
 	if len(did) > 0 || applyErr != nil {
@@ -531,6 +547,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	// Whatever else the core holds is no plan's: a hostile write, or a leftover of another version. It
 	// goes whatever its tag.
 	keepIn := map[string]bool{apiTag: true, probeTag: true}
+	if want.DNS.Enabled {
+		keepIn[dnsTag(want.DNS)] = true
+	}
 	for _, s := range want.Slots {
 		for _, t := range listeners(s.ID, s.sniffs()) {
 			keepIn[t] = true
@@ -546,6 +565,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		}
 	}
 	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: true}
+	if want.DNS.Enabled {
+		keepOut[dnsTag(want.DNS)] = true
+	}
 	outbounds, err := renderOutbounds(want, installed)
 	if err != nil {
 		return steps, errors.Join(append(errs, err)...)

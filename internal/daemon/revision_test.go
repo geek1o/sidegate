@@ -49,6 +49,11 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 	}{
 		{name: "a settings save", command: func() Command { return settings(60) }},
 		{name: "a settings save of what is stored", command: func() Command { return settings(0) }},
+		{name: "FakeIP DNS enabled", command: func() Command {
+			return putDNS{expected: r.c.state.settingsRevision, settings: domain.DNSSettings{
+				Enabled: true, Listen: "192.168.10.1", Clients: "192.168.10.0/24", Upstream: "tls://one.one.one.one", Domains: "example.com",
+			}}
+		}},
 		{name: "the update check turned off", command: func() Command { return PutCheckForUpdates{On: false} }},
 		{name: "the update check left as stored", command: func() Command { return PutCheckForUpdates{On: r.c.state.settings.CheckForUpdates} }},
 		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: electedAs(t, "New", "good")} }},

@@ -838,8 +838,17 @@ export type Settings = z.infer<typeof Settings>
 export const CheckForUpdates = z.strictObject({ checkForUpdates: z.boolean() })
 export type CheckForUpdates = z.infer<typeof CheckForUpdates>
 
+export const FakeDNS = z.strictObject({
+  enabled: z.boolean(),
+  listen: z.string(),
+  clients: z.string(),
+  upstream: z.string(),
+  domains: z.string(),
+})
+export type FakeDNS = z.infer<typeof FakeDNS>
+
 /** The stored settings and their revision, which a PUT of Settings names in If-Match. */
-export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), revision: Count })
+export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), fakeDNS: FakeDNS.optional(), revision: Count })
 export type SettingsView = z.infer<typeof SettingsView>
 
 /** Who is signed in, the daemon's CSRF token, and the build that answers: its version, a tag such as "v0.1.0" or "dev-…" from a
