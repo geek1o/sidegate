@@ -77,9 +77,21 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated
 
 ## DNS with split routes
 
-sidegate does not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices still resolve domains through the DNS server configured in UniFi — by default, your gateway forwarding to the ISP.
+By default, devices resolve names through the DNS server assigned in UniFi. With ordinary split routes, Xray matches a connection's hostname and dials the IP address returned by the client's resolver.
 
-Domain rules match the hostname a connection asks for, while the socket still dials the IP returned by DNS. If your ISP poisons DNS answers, those domains can fail even when routed through a proxy. Turn on UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
+### FakeIP DNS
+
+FakeIP DNS answers for the configured domains with addresses from `198.18.0.0/15`. Xray recovers the domain when it receives a connection to one of those addresses and passes the name to the proxy. The upstream resolver answers for other names. When only the FakeIP range is routed through Sidegate, connections to other addresses follow normal UniFi routing and bypass WireGuard and Xray.
+
+1. Add an IP-based route in the UniFi Policy Table for the target devices or network. Set destination `198.18.0.0/15`, choose a Sidegate VPN Client with a proxy exit, and enable **Kill Switch**. Remove any existing whole-traffic Sidegate policy for those clients. [UniFi routing guide](https://help.ui.com/hc/en-us/articles/12566175125783-UniFi-Gateway-Policy-Based-Routing).
+2. In **Settings → FakeIP DNS**, enter an IPv4 address assigned to the gateway and the client CIDR on that interface. A client's `/32` limits the first test to that device. Sidegate redirects TCP and UDP port 53 for the selected source and destination. Clients already using this address for DNS will use the mode when you save.
+3. Set the upstream resolver to an IP address, a `udp://` or `tcp://` URL, `https://cloudflare-dns.com/dns-query` for example DoH, or `tls://one.one.one.one` for example DoT. The gateway's own address can be an upstream if you need UniFi's local DNS records. Add one proxied domain suffix per line.
+4. Advertise the gateway IPv4 address as DNS in the UniFi network's DHCP settings and renew the client's lease. Use a single DNS server for clients in FakeIP mode. [UniFi DHCP DNS guide](https://help.ui.com/hc/en-us/articles/15179064940439-UniFi-DNS-Records-and-Local-Hostnames).
+5. From a client, use `dig @GATEWAY PROXIED_DOMAIN A` and repeat with `+tcp`. Both should return an address from `198.18.0.0/15`. Test a direct domain's real answer as well and compare the VPN Client's traffic counters while accessing both sites.
+
+One client IPv4 subnet is supported. For listed domains, A queries get FakeIPs, while AAAA, SVCB and HTTPS queries get empty answers to keep clients on the synthetic IPv4 path. Client-side DoH, Private DNS and other resolvers can bypass DHCP. Route rules and DNS entries from imported routing profiles don't populate the FakeIP list.
+
+Enabling, disabling or changing the gateway address, client subnet or domain list restarts Xray. Reconnect a client or flush its DNS cache if it retains old FakeIPs. Changing the upstream alone leaves Xray running. To roll back, turn off FakeIP DNS and restore the UniFi policies and DHCP DNS as needed.
 
 ## Troubleshooting & recovery
 

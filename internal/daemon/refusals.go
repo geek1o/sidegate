@@ -111,6 +111,7 @@ const (
 	RefusedMixedFormats   Reason = "mixedFormats"   // A pasted source's text, whose servers no one document can list.
 	RefusedOriginFixed    Reason = "originFixed"
 	RefusedRetentionRange Reason = "retentionRange"
+	RefusedDNSSettings    Reason = "dnsSettings"
 	RefusedKeyRefused     Reason = "keyRefused"   // UniFi refused the API key the owner sent.
 	RefusedNotAnswering   Reason = "notAnswering" // UniFi didn't answer a try of the key the owner sent.
 	RefusedNoServers      Reason = "noUsableServers"

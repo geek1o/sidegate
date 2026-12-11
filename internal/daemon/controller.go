@@ -35,13 +35,14 @@ import (
 	"sidegate/internal/unifi"
 )
 
-// Settings is what the owner sets apart from slots, sources and groups: how long analytics are
-// kept, and whether the page checks for a newer release. A stored body decodes over DefaultSettings,
+// Settings is what the owner sets apart from slots, sources and groups: retention, update checks
+// and the LAN DNS mode. A stored body decodes over DefaultSettings,
 // so a field a later release added reads as its default. A source with no interval of its own or its
 // provider's refreshes every fetch.DefaultRefresh.
 type Settings struct {
-	AnalyticsRetentionDays int  `json:"analyticsRetentionDays"`
-	CheckForUpdates        bool `json:"checkForUpdates"`
+	AnalyticsRetentionDays int                `json:"analyticsRetentionDays"`
+	CheckForUpdates        bool               `json:"checkForUpdates"`
+	FakeDNS                domain.DNSSettings `json:"fakeDNS,omitzero"`
 }
 
 // MinRetentionDays and MaxRetentionDays bound AnalyticsRetentionDays.
@@ -1205,9 +1206,12 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
 	}
 	fmt.Fprintf(&key, "host %+v\n", host.Scope)
+	if c.state.settings.FakeDNS.Enabled {
+		fmt.Fprintf(&key, "dns %+v\n", c.state.settings.FakeDNS)
+	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope).WithDNS(c.state.settings.FakeDNS), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.

@@ -45,6 +45,7 @@ type coreSlot struct {
 	Mark      uint32
 	Selection domain.Selection
 	Rules     []coreRule
+	FakeIP    bool
 }
 
 // coreRule is one of a slot's rules, as RuleTarget has it.
@@ -162,6 +163,7 @@ func leads(rules []routeRule, tags []string) bool {
 }
 
 type corePlan struct {
+	DNS      domain.DNSSettings
 	Servers  map[domain.ServerRef]domain.Server
 	Slots    []coreSlot                         // Serving slots only.
 	Probes   []domain.ServerRef                 // Installed and published in Topology.
@@ -183,7 +185,7 @@ func (p corePlan) mark(ref domain.ServerRef) uint32 {
 }
 
 func (p corePlan) empty() bool {
-	return len(p.Slots) == 0 && len(p.Probes) == 0 && len(p.Draining) == 0 && len(p.Waiting) == 0
+	return !p.DNS.Enabled && len(p.Slots) == 0 && len(p.Probes) == 0 && len(p.Draining) == 0 && len(p.Waiting) == 0
 }
 
 // coreObservation is read back from the unit and the API; nothing in it is
@@ -626,6 +628,9 @@ func render(want corePlan, sockets string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if want.DNS.Enabled {
+		outbounds = append(outbounds, dnsOutbound(want.DNS))
+	}
 	config := obj{
 		"log": obj{"loglevel": "warning", "access": "none"},
 		"api": obj{"tag": apiTag, "listen": listenOn(filepath.Join(sockets, apiSocket)),
@@ -635,6 +640,10 @@ func render(want corePlan, sockets string) ([]byte, error) {
 		"inbounds":  renderInbounds(want, sockets),
 		"outbounds": append([]obj{{"tag": blockTag, "protocol": "blackhole"}, directOutbound()}, outbounds...),
 		"routing":   renderRouting(want),
+	}
+	if want.DNS.Enabled {
+		config["fakedns"] = obj{"ipPool": domain.FakeIPPool, "poolSize": 65535}
+		config["dns"] = obj{"servers": []string{"fakedns", "localhost"}}
 	}
 	return json.MarshalIndent(config, "", "  ")
 }
@@ -662,11 +671,21 @@ func slotInbound(s coreSlot, network string) obj {
 		in["tag"] = tcpListener(s.ID, true)
 		in["sniffing"] = obj{"enabled": true, "destOverride": []string{"http", "tls"}, "routeOnly": true}
 	}
+	if s.FakeIP {
+		if sniff, ok := in["sniffing"].(obj); ok {
+			sniff["destOverride"] = []string{"fakedns", "http", "tls"}
+		} else {
+			in["sniffing"] = obj{"enabled": true, "destOverride": []string{"fakedns"}, "metadataOnly": true}
+		}
+	}
 	return in
 }
 
 func renderInbounds(want corePlan, sockets string) []obj {
 	var inbounds []obj
+	if want.DNS.Enabled {
+		inbounds = append(inbounds, dnsInbound(want.DNS))
+	}
 	for _, s := range want.Slots {
 		for _, n := range slotNetworks {
 			inbounds = append(inbounds, slotInbound(s, n.name))
@@ -698,7 +717,7 @@ func (p corePlan) sorted() []coreSlot {
 }
 
 func renderRouting(want corePlan) obj {
-	rules, balancers := []obj{}, []obj{}
+	rules, balancers := append([]obj{}, dnsRouting(want)...), []obj{}
 	for _, s := range want.sorted() {
 		inbounds := matchedInbounds(s.ID)
 		for _, r := range s.Rules {
@@ -734,6 +753,9 @@ func renderProbeRules(want corePlan) []obj {
 // slot a rewrite, and a rewrite, which resets every slot's overrides, never runs for one.
 func rulesKey(want corePlan) string {
 	h := sha256.New()
+	if want.DNS.Enabled {
+		fmt.Fprintln(h, dnsTag(want.DNS))
+	}
 	for _, s := range want.sorted() {
 		fmt.Fprintf(h, "slot %s\n", s.ID)
 		for _, r := range s.Rules {
@@ -803,7 +825,7 @@ func (r rendered) in(path string) bool {
 
 // rules is what ListRule reads back once renderRouting is applied.
 func (p corePlan) rules() []routeRule {
-	var out []routeRule
+	out := dnsRouteRules(p)
 	for _, s := range p.sorted() {
 		out = append(out, s.shown(s.lists()).rules(s.ID)...)
 	}

@@ -3,7 +3,9 @@ import { EyeIcon, EyeOffIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Textarea } from "@/components/ui/textarea"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -18,7 +20,7 @@ import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { settingsRead, stateRead } from "@/lib/queries"
-import type { Settings, SettingsView, View } from "@/lib/schema"
+import type { FakeDNS, Settings, SettingsView, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
@@ -304,6 +306,73 @@ function Analytics({ onDraft }: { onDraft: OnDraft }) {
   return <AnalyticsCard choices={<NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
+const EMPTY_DNS: FakeDNS = { enabled: false, listen: "", clients: "", upstream: "", domains: "" }
+
+const FAKE_DNS: Form<FakeDNS, FakeDNS, SettingsView> = {
+  action: actions.fakeDNS,
+  what: "FakeIP DNS",
+  blank: EMPTY_DNS,
+  stored: (data) => {
+    const settings = data as SettingsView | undefined
+    return settings ? { value: settings.fakeDNS ?? EMPTY_DNS, revision: settings.revision } : null
+  },
+  body: (shown) => shown,
+  print: (_, value) => String(value),
+  shows: (refusal) => refusal.reason === "dnsSettings",
+  ownsNoAnswer: true,
+}
+
+function FakeDNSForm({ onDraft }: { onDraft: OnDraft }) {
+  const form = useForm(FAKE_DNS)
+  const out = form.phase === "out"
+  const leaves = form.dirty && !out && !noAnswer(form.phase)
+  useEffect(() => {
+    onDraft(leaves ? form.discard : null)
+    return () => onDraft(null)
+  })
+  const fill = [
+    { key: "listen", label: t("settings.dns.listen"), placeholder: "192.168.10.1" },
+    { key: "clients", label: t("settings.dns.clients"), placeholder: "192.168.10.0/24" },
+    { key: "upstream", label: t("settings.dns.upstream"), placeholder: "https://dns.google/dns-query" },
+  ] as const
+  return (
+    <Card>
+      <CardHeader><CardTitle>FakeIP DNS</CardTitle></CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
+          <FieldLabel htmlFor="fake-dns-enabled" className="w-fit font-normal">{t("settings.dns.enable")}</FieldLabel>
+          <LiveSwitch id="fake-dns-enabled" checked={form.shown.enabled} waits={null} disabled={out}
+            onToggle={() => form.edit({ enabled: !form.shown.enabled })} />
+        </Field>
+        {form.shown.enabled && <>
+          {fill.map(({ key, label, placeholder }) => (
+            <Field key={key}>
+              <FieldLabel htmlFor={`fake-dns-${key}`}>{label}</FieldLabel>
+              <Input id={`fake-dns-${key}`} value={form.shown[key]} placeholder={placeholder} readOnly={out}
+                autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => form.edit({ [key]: e.target.value })} />
+              {key === "upstream" && <FieldDescription>{t("settings.dns.upstreamHelp")}</FieldDescription>}
+            </Field>
+          ))}
+          <Field>
+            <FieldLabel htmlFor="fake-dns-domains">{t("settings.dns.domains")}</FieldLabel>
+            <Textarea id="fake-dns-domains" value={form.shown.domains} placeholder="example.com" readOnly={out}
+              autoCapitalize="off" spellCheck={false} onChange={(e) => form.edit({ domains: e.target.value })} />
+            <FieldDescription>{t("settings.dns.domainsHelp")}</FieldDescription>
+          </Field>
+          <p className="text-sm text-muted-foreground">{t("settings.dns.unifi")}</p>
+        </>}
+        {form.refusal?.reason === "dnsSettings" && <FieldError>{form.refusal.message}</FieldError>}
+        {noAnswer(form.phase) && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+        {(form.dirty || out) && <div className={SAVE_ROW}>
+          <DraftActions label="FakeIP DNS" busy={out} canSave control={actions.fakeDNS.control} onSave={form.press}
+            onDiscard={form.dirty ? form.discard : undefined} />
+          <StillSaving slow={out && form.slow} />
+        </div>}
+      </CardContent>
+    </Card>
+  )
+}
+
 // ───── About ─────
 
 const versionWord = (version: string) => `v${version}`
@@ -364,24 +433,27 @@ function About({ state }: { state: Read<View> }) {
 }
 
 /** The key's Save and Retention's, which Keep editing falls back to. */
-const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+const SAVES = [actions.unifiKey.control, actions.settings.control, actions.fakeDNS.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
 
 /** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
  * choice last in, or else a Save. */
 export function SettingsPage() {
   const state = useRead(stateRead)
+  const settings = useRead(settingsRead)
   /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
    * key field as the read lands. */
   const recovered = useRecovered(state.state, keyFieldBack)
-  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
+  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null; dns: (() => void) | null }>({ key: null, retention: null, dns: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
+  const onDNS = useCallback<OnDraft>((discard) => { drafts.current.dns = discard }, [])
   const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
     <>
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
+      {settings.state === "read" && <FakeDNSForm onDraft={onDNS} />}
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
       <About state={state} />

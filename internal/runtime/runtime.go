@@ -99,6 +99,7 @@ type Plan struct {
 	pasted     map[domain.ServerRef]bool
 	removals   []domain.Slot
 	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
+	dns        domain.DNSSettings
 }
 
 // NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
@@ -175,6 +176,11 @@ func hostAllocation(a domain.Allocation) bool {
 // WithHost is p with whose connections its host slot takes. A plan with no host slot takes none.
 func (p Plan) WithHost(scope domain.HostScope) Plan {
 	p.host = scope
+	return p
+}
+
+func (p Plan) WithDNS(settings domain.DNSSettings) Plan {
+	p.dns = settings
 	return p
 }
 
@@ -519,6 +525,7 @@ func (d *drains) step(plan Plan, now time.Time) map[domain.ServerRef]drained {
 type Worker struct {
 	core                 *xray
 	kernel               *kernel
+	dns                  dnsRelay
 	lockPath             string
 	poll                 time.Duration
 	drain                drains
@@ -614,6 +621,7 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 		return nil
 	}
 	defer lock.Close()
+	defer w.dns.close()
 	w.kernel.tools, w.core.tools = tools{lock}, tools{lock}
 	if telemetry != nil {
 		go w.core.telemetry(ctx, telemetryInterval, w.currentTopology, telemetry)
@@ -864,6 +872,11 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	now := time.Now()
 	c := w.corePass()
 	book, adoptErr := w.adopt(ctx, c, plan, now)
+	relayErr := w.dns.configure(ctx, plan.dns)
+	if relayErr != nil {
+		// Keep ordinary DNS and routing available while the optional relay cannot bind.
+		plan.dns = domain.DNSSettings{}
+	}
 	cp := w.corePlan(plan, now, book)
 	full := fullKey(cp)
 	routine := full != w.routing
@@ -894,7 +907,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
-	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr}
+	problems := []error{judgeErr, ownersErr, relayErr, have.readErr, core.readErr}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("every gate closed: state unread for over %s", readBound))
 	}
@@ -924,9 +937,19 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 
 	// The core's listeners stay guarded while it may run, until teardown has stopped it. A slot's DROPs
 	// spare the gateway's own addresses as the newest kernel read names them.
+	iface := dnsInterface(cp.DNS, have.interfaces)
+	if cp.DNS.Enabled && have.readErr == nil && iface == "" {
+		problems = append(problems, fmt.Errorf("DNS address and client CIDR must belong to the same gateway interface"))
+	}
+	_, dnsRedirectHeld := have.chains[natDNS]
+	dnsFence := cp.DNS.Enabled || dnsRedirectHeld || slices.ContainsFunc(core.inbounds, isDNSInbound)
 	wantOf := func(open func(SlotTarget) bool) kernelWant {
 		want := plan.kernel(open, !cp.empty() || core.Running || core.readErr != nil)
 		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
+		want.dnsFence = dnsFence
+		if iface != "" && !want.blind && core.holdsDNS(cp) {
+			want.dns, want.dnsInterface = cp.DNS, iface
+		}
 		return want
 	}
 	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
@@ -1362,7 +1385,7 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 // route is dropped in the core while its slot has one that isn't. A slot with none stays out, so it
 // stays closed. A nil book means nothing could be read, and then the plan stands as it is.
 func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
-	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes()}
+	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes(), DNS: p.dns}
 	for ref, l := range draining {
 		cp.Draining = append(cp.Draining, ref)
 		cp.Servers[ref] = l.server
@@ -1398,7 +1421,8 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		if !carries {
 			continue
 		}
-		s := coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: resolved[""]}
+		s := coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: resolved[""],
+			FakeIP: p.dns.Enabled && !t.Slot.Allocation.Host}
 		for _, r := range t.Rules {
 			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}

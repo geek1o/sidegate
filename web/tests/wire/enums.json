@@ -65,6 +65,7 @@
     "clientPresent",
     "clientsFull",
     "deeplinkNotSupported",
+    "dnsSettings",
     "dropInMissing",
     "duplicateUrl",
     "fetchFailed",
