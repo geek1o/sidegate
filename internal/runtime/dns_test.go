@@ -5,15 +5,20 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sidegate/internal/domain"
 )
@@ -45,10 +50,8 @@ func TestDNSRedirectIsScopedToTheAddressInterfaceAndClients(t *testing.T) {
 	}
 }
 
-func TestLiveFakeIPDNS(t *testing.T) {
-	xrayBin(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+func dnsTestRelay(t *testing.T, ctx context.Context) int {
+	t.Helper()
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query, err := io.ReadAll(r.Body)
 		if err != nil || len(query) < 12 || r.Method != "POST" || r.URL.Path != "/dns-query" {
@@ -60,7 +63,7 @@ func TestLiveFakeIPDNS(t *testing.T) {
 		// Copy the question and append an A answer pointing to 203.0.113.42.
 		w.Write(append(query, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 203, 0, 113, 42))
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
 	target, err := url.Parse(upstream.URL + "/dns-query")
 	if err != nil {
 		t.Fatal(err)
@@ -69,18 +72,25 @@ func TestLiveFakeIPDNS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer relay.Close()
+	t.Cleanup(func() { relay.Close() })
 	bridge := dnsRelay{}
 	bridge.current.Store(target)
 	go bridge.serve(ctx, relay, upstream.Client())
+	return relay.Addr().(*net.TCPAddr).Port
+}
 
+func TestLiveFakeIPDNS(t *testing.T) {
+	xrayBin(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	relayPort := dnsTestRelay(t, ctx)
 	port := freeTCPPort(t)
 	dataPort := freeTCPPort(t)
 	s := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", Domains: "proxy.test"}
 	plan := corePlan{DNS: s, Slots: []coreSlot{{ID: "one", FakeIP: true}}}
-	in, out := dnsInbound(s), dnsOutbound(s)
+	in, out := dnsInbound(s), dnsOutbound(plan)
 	in["listen"], in["port"] = "127.0.0.1", port
-	out["settings"].(obj)["rewritePort"] = relay.Addr().(*net.TCPAddr).Port
+	out["settings"].(obj)["rewritePort"] = relayPort
 	data := slotInbound(plan.Slots[0], "tcp")
 	data["protocol"], data["port"], data["settings"] = "socks", dataPort, obj{}
 	delete(data, "streamSettings")
@@ -146,6 +156,105 @@ func TestLiveFakeIPDNS(t *testing.T) {
 	defer resp.Body.Close()
 	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "fake address recovered" {
 		t.Fatalf("proxied connection: %q %v", body, err)
+	}
+}
+
+func TestLiveRouteDNSUsesRuleOrderAndRefreshesInPlace(t *testing.T) {
+	bin := xrayBin(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	relayPort := dnsTestRelay(t, ctx)
+	port, apiPort := freeTCPPort(t), freeTCPPort(t)
+	apiAddress := fmt.Sprintf("127.0.0.1:%d", apiPort)
+	geo := &xray{geoDir: t.TempDir()}
+	dns := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", Route: "main"}
+	old := corePlan{DNS: dns, DNSRoute: DNSRoute{
+		Default: domain.DirectExit(),
+		Rules: []DNSRule{
+			{Digest: digestOf("aa"), Domains: []string{"full:direct.proxy.test"}, Exit: domain.DirectExit()},
+			{Digest: digestOf("bb"), Domains: []string{"domain:proxy.test", "domain:old.test"}, Exit: domain.ServerExit("example")},
+			{Digest: digestOf("cc"), Domains: []string{"domain:block.test"}, Exit: domain.BlockExit()},
+		},
+	}}
+	next := old
+	next.DNSRoute.Rules = slices.Clone(old.DNSRoute.Rules)
+	next.DNSRoute.Rules[1].Digest = digestOf("dd")
+	next.DNSRoute.Rules[1].Domains = []string{"domain:proxy.test", "domain:new.test"}
+	held := coreObservation{Running: true, inbounds: []string{dnsTag(dns)}, outbounds: []string{dnsOutboundTag(old)}, rules: dnsRouteRules(old)}
+	if held.hasDNSRules(next) || !held.holdsDNS(next) || held.dnsChanged(next.DNS) {
+		t.Fatal("a policy refresh should replace the route without tearing down the DNS redirect or listener")
+	}
+	for _, plan := range []corePlan{old, next} {
+		if err := geo.syncGeo(plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := dnsInbound(dns)
+	in["listen"], in["port"] = "127.0.0.1", port
+	out := func(p corePlan) obj {
+		value := dnsOutbound(p)
+		value["settings"].(obj)["rewritePort"] = relayPort
+		return value
+	}
+	env := []string{assetEnv(geo.geoDir)}
+	startXrayEnv(t, obj{
+		"api":       obj{"tag": apiTag, "listen": apiAddress, "services": []string{"HandlerService", "RoutingService"}},
+		"dns":       obj{"servers": []string{"fakedns", "localhost"}},
+		"fakedns":   obj{"ipPool": domain.FakeIPPool, "poolSize": 65535},
+		"inbounds":  []obj{in},
+		"outbounds": []obj{{"tag": blockTag, "protocol": "blackhole"}, out(old)},
+		"routing":   renderRouting(old),
+	}, env)
+	ask := func(name string, rr uint16, rcode byte) []byte {
+		t.Helper()
+		call, done := context.WithTimeout(ctx, 3*time.Second)
+		defer done()
+		reply, err := exchangeDNSConn(call, "udp", fmt.Sprintf("127.0.0.1:%d", port), nil, dnsQuery(name, rr))
+		if err != nil || len(reply) < 12 || reply[3]&15 != rcode {
+			t.Fatalf("%s: %x %v, want rcode %d", name, reply, err, rcode)
+		}
+		return reply
+	}
+	assertIP := func(name string, fake bool) [4]byte {
+		t.Helper()
+		reply := ask(name, 1, 0)
+		if len(reply) < 16 || reply[7] != 1 {
+			t.Fatalf("no A answer for %s: %x", name, reply)
+		}
+		address := [4]byte(reply[len(reply)-4:])
+		if fake {
+			if !netip.MustParsePrefix(domain.FakeIPPool).Contains(netip.AddrFrom4(address)) {
+				t.Fatalf("%s has a real address %v", name, address)
+			}
+		} else if address != [4]byte{203, 0, 113, 42} {
+			t.Fatalf("%s did not get the upstream answer: %v", name, address)
+		}
+		return address
+	}
+	assertIP("direct.proxy.test", false)
+	assertIP("other.test", false)
+	unchanged := assertIP("keep.proxy.test", true)
+	assertIP("old.test", true)
+	ask("block.test", 1, 5)
+	if reply := ask("keep.proxy.test", 28, 0); reply[7] != 0 {
+		t.Fatalf("proxied name received an AAAA answer: %x", reply)
+	}
+	api := func(operation string, body obj) {
+		t.Helper()
+		cmd := exec.Command(bin, "api", operation, "--server="+apiAddress, "stdin:")
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdin = strings.NewReader(string(marshal(body)))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("Xray %s: %v\n%s", operation, err, output)
+		}
+	}
+	api("ado", obj{"outbounds": []obj{out(next)}})
+	api("adrules", obj{"routing": renderRouting(next)})
+	assertIP("new.test", true)
+	assertIP("old.test", false)
+	assertIP("direct.proxy.test", false)
+	if address := assertIP("keep.proxy.test", true); address != unchanged {
+		t.Fatal("refreshing domain lists changed an existing FakeIP mapping")
 	}
 }
 

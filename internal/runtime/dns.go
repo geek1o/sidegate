@@ -27,6 +27,7 @@ const (
 	dnsRelayPort = 15354
 	dnsRelayHost = "127.0.0.1"
 	dnsTagPrefix = "lan-dns."
+	dnsOutPrefix = "lan-dns-out."
 	dnsFakeMiss  = "fakeip-unmapped"
 	dnsTimeout   = 5 * time.Second
 )
@@ -35,7 +36,8 @@ func dnsTag(s domain.DNSSettings) string {
 	if !s.Enabled {
 		return ""
 	}
-	s.Upstream = "" // The relay can switch upstream without restarting Xray.
+	// Listener identity changes only for its address and client scope.
+	s.Upstream, s.Domains, s.Route = "", "", ""
 	return fmt.Sprintf("%s%x", dnsTagPrefix, sha256.Sum256(marshal(s)))
 }
 
@@ -44,28 +46,12 @@ func dnsInbound(s domain.DNSSettings) obj {
 		"settings": obj{"network": "tcp,udp", "address": dnsRelayHost, "port": dnsRelayPort}}
 }
 
-func dnsOutbound(s domain.DNSSettings) obj {
-	domains := []string{}
-	for suffix := range strings.SplitSeq(s.Domains, "\n") {
-		domains = append(domains, "domain:"+suffix)
-	}
-	return obj{"tag": dnsTag(s), "protocol": "dns", "settings": obj{
-		"rewriteNetwork": "tcp", "rewriteAddress": dnsRelayHost, "rewritePort": dnsRelayPort,
-		"rules": []obj{
-			{"action": "hijack", "domain": domains, "qType": 1},
-			// Suppress alternate addresses and service binding hints for proxied names.
-			{"action": "return", "domain": domains, "qType": "28,64,65,255", "rCode": 0},
-			{"action": "direct"},
-		},
-	}}
-}
-
 func dnsRouting(w corePlan) []obj {
 	tag := dnsTag(w.DNS)
 	if tag == "" {
 		return nil
 	}
-	rules := []obj{{"ruleTag": tag, "inboundTag": []string{tag}, "sourceIP": []string{w.DNS.Clients}, "outboundTag": tag}}
+	rules := []obj{{"ruleTag": tag, "inboundTag": []string{tag}, "sourceIP": []string{w.DNS.Clients}, "outboundTag": dnsOutboundTag(w)}}
 	var inboundTags []string
 	for _, s := range w.sorted() {
 		if s.FakeIP {
@@ -111,7 +97,13 @@ func (o coreObservation) hasDNSRules(p corePlan) bool {
 
 func (o coreObservation) holdsDNS(want corePlan) bool {
 	tag := dnsTag(want.DNS)
-	return tag != "" && o.readErr == nil && slices.Contains(o.inbounds, tag) && slices.Contains(o.outbounds, tag) && o.hasDNSRules(want)
+	if !o.Running || tag == "" || o.readErr != nil || len(o.rules) == 0 || !slices.Contains(o.inbounds, tag) {
+		return false
+	}
+	// A policy update first adds the new handler, then switches the route.
+	// Keep the redirect on the last running handler until the switch lands.
+	rule := o.rules[0]
+	return rule.RuleTag == tag && strings.HasPrefix(rule.Outbound, dnsOutPrefix) && slices.Contains(o.outbounds, rule.Outbound)
 }
 
 func (o coreObservation) dnsChanged(want domain.DNSSettings) bool {
@@ -120,7 +112,7 @@ func (o coreObservation) dnsChanged(want domain.DNSSettings) bool {
 		return want.Enabled
 	}
 	tag := dnsTag(want)
-	return o.inbounds[have] != tag || !slices.Contains(o.outbounds, tag)
+	return o.inbounds[have] != tag
 }
 
 func dnsInterface(s domain.DNSSettings, interfaces map[string][]netip.Prefix) string {

@@ -844,6 +844,7 @@ export const FakeDNS = z.strictObject({
   clients: z.string(),
   upstream: z.string(),
   domains: z.string(),
+  route: RouteId.or(z.literal("")).optional(),
 })
 export type FakeDNS = z.infer<typeof FakeDNS>
 

@@ -1206,12 +1206,14 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
 	}
 	fmt.Fprintf(&key, "host %+v\n", host.Scope)
-	if c.state.settings.FakeDNS.Enabled {
-		fmt.Fprintf(&key, "dns %+v\n", c.state.settings.FakeDNS)
+	dns := c.state.settings.FakeDNS
+	dnsRoute := c.dnsRoute(dns)
+	if dns.Enabled {
+		fmt.Fprintf(&key, "dns %+v %s\n", dns, dnsRoute.Key())
 	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope).WithDNS(c.state.settings.FakeDNS), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope).WithDNS(dns, dnsRoute), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
