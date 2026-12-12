@@ -63,6 +63,30 @@ func TestAKillSwitchIsReadAndNeverWritten(t *testing.T) {
 	}
 }
 
+func TestFakeIPPolicyIsReadFromTrafficRoutes(t *testing.T) {
+	c, app := setup(t)
+	want := testWant("slot-a", "A", 1)
+	report, err := c.Reconcile(context.Background(), []Want{want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := string(report.Slots[0].NetworkID)
+	pool := trafficRoute("pool", id, true)
+	pool["matching_target"] = "IP"
+	pool["ip_addresses"] = []any{map[string]any{"ip_or_subnet": domain.FakeIPPool, "ports": []any{}, "port_ranges": []any{}}}
+	wide := trafficRoute("wide", id, false)
+	wide["matching_target"] = "INTERNET"
+	app.traffic = []map[string]any{wide, pool}
+	report, err = c.Reconcile(context.Background(), []Want{want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := report.Inventory.Owned[0].Routes
+	if len(routes) != 2 || !routes[0].InternetWide || !routes[1].FakeIPPool || routes[1].KillSwitch == nil || !*routes[1].KillSwitch {
+		t.Fatalf("traffic policy details: %+v", routes)
+	}
+}
+
 func TestAMarkerClearedClientStaysOurs(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restoring it refused %v", refused), func(t *testing.T) {

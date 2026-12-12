@@ -500,6 +500,9 @@ func (c *controller) edit(s *stage, before slotRow, intent domain.SlotIntent) er
 	}
 	row := before
 	row.Slot.Intent, row.Slot.Version = intent, before.Slot.Version+1
+	if dns := c.state.settings.FakeDNS; dns.Enabled && dns.VPNClient == row.Slot.ID && dnsClientRoute(row) == "" {
+		return refuse(KindReferenced, RefusedInUse, "Change the VPN client in FakeIP DNS before choosing a non-route exit.")
+	}
 	if !c.sameSlotMatches(was, intent) {
 		row.RoutingOp = c.routingOp(row.Slot.ID, s.now)
 	}
@@ -687,6 +690,8 @@ func (cmd DeleteSlot) perform(c *controller, s *stage) error {
 		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
 	case cmd.Expected != 0 && row.Slot.Version != cmd.Expected:
 		return stale(uint64(row.Slot.Version))
+	case c.state.settings.FakeDNS.Enabled && cmd.ID == c.state.settings.FakeDNS.VPNClient:
+		return refuse(KindReferenced, RefusedInUse, "Choose another VPN client in FakeIP DNS before deleting this client.")
 	case len(c.owned[cmd.ID].Routes) > 0,
 		c.key.syncer != nil && row.Slot.Allocation.NetworkID != "" && !row.Slot.Allocation.Unrouted:
 		return refuse(KindReferenced, RefusedRouted, "UniFi routes still point at this slot. Remove them in UniFi first.")

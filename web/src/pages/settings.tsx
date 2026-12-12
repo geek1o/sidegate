@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { EyeIcon, EyeOffIcon, RouterIcon } from "lucide-react"
+import { Link } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
-import { ExternalLink, Fact, Tip } from "@/components/card"
+import { ExternalLink, Fact, TextLink, Tip } from "@/components/card"
 import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
-import { Quiet, TONE_TEXT, Toned } from "@/components/status"
+import { Quiet, TONE_TEXT, ToneNote, Toned } from "@/components/status"
 import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -307,7 +307,7 @@ function Analytics({ onDraft }: { onDraft: OnDraft }) {
   return <AnalyticsCard choices={<NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
-const EMPTY_DNS: FakeDNS = { enabled: false, listen: "", clients: "", upstream: "", domains: "", route: "" }
+const EMPTY_DNS: FakeDNS = { enabled: false, listen: "", clients: "", upstream: "", vpnClient: "" }
 
 const FAKE_DNS: Form<FakeDNS, FakeDNS, SettingsView> = {
   action: actions.fakeDNS,
@@ -336,9 +336,14 @@ function FakeDNSForm({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }
     { key: "clients", label: t("settings.dns.clients"), placeholder: "192.168.10.0/24" },
     { key: "upstream", label: t("settings.dns.upstream"), placeholder: "https://dns.google/dns-query" },
   ] as const
-  const routes = state.state === "read" ? state.data.routes : []
-  const route = form.shown.route
-  const source = route ? `route:${route}` : "manual"
+  const view = state.state === "read" ? state.data : undefined
+  const clients = (view?.slots ?? []).flatMap((slot) => {
+    if (slot.exit.kind !== "route" || (slot.revert && slot.revert.exit.kind !== "route")) return []
+    const exit = slot.exit
+    const route = view?.routes.find(({ id }) => id === exit.route)
+    return route ? [{ slot, route }] : []
+  })
+  const chosen = clients.find(({ slot }) => slot.id === form.shown.vpnClient)
   return (
     <Card>
       <CardHeader><CardTitle>FakeIP DNS</CardTitle></CardHeader>
@@ -346,9 +351,36 @@ function FakeDNSForm({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }
         <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
           <FieldLabel htmlFor="fake-dns-enabled" className="w-fit font-normal">{t("settings.dns.enable")}</FieldLabel>
           <LiveSwitch id="fake-dns-enabled" checked={form.shown.enabled} waits={null} disabled={out}
-            onToggle={() => form.edit({ enabled: !form.shown.enabled })} />
+            onToggle={() => {
+              const enabled = !form.shown.enabled
+              const onlyClient = enabled && !form.shown.vpnClient && clients.length === 1 ? clients[0]?.slot.id : undefined
+              form.edit(onlyClient ? { enabled, vpnClient: onlyClient } : { enabled })
+            }} />
         </Field>
         {form.shown.enabled && <>
+          <Field>
+            <FieldLabel htmlFor="fake-dns-client">{t("settings.dns.client")}</FieldLabel>
+            <Select value={form.shown.vpnClient ?? ""} disabled={out || clients.length === 0} onValueChange={(value) => {
+              const next = clients.find(({ slot }) => slot.id === value)
+              if (next) form.edit({ vpnClient: next.slot.id })
+            }}>
+              <SelectTrigger id="fake-dns-client">
+                <SelectValue placeholder={t("settings.dns.chooseClient")} />
+              </SelectTrigger>
+              <SelectContent>
+                {form.shown.vpnClient && !chosen && (
+                  <SelectItem value={form.shown.vpnClient} disabled>{t("settings.dns.clientUnavailable")}</SelectItem>
+                )}
+                {clients.map(({ slot }) => <SelectItem key={slot.id} value={slot.id}>{slot.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {chosen ? (
+              <FieldDescription className="flex items-center gap-2">
+                {t("settings.dns.route")}
+                <TextLink asChild><Link to={`/routes/${chosen.route.id}`} className="underline">{chosen.route.name}</Link></TextLink>
+              </FieldDescription>
+            ) : view && clients.length === 0 && <FieldDescription>{t("settings.dns.noClients")}</FieldDescription>}
+          </Field>
           {fill.map(({ key, label, placeholder }) => (
             <Field key={key}>
               <FieldLabel htmlFor={`fake-dns-${key}`}>{label}</FieldLabel>
@@ -357,37 +389,17 @@ function FakeDNSForm({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }
               {key === "upstream" && <FieldDescription>{t("settings.dns.upstreamHelp")}</FieldDescription>}
             </Field>
           ))}
-          <Field>
-            <FieldLabel htmlFor="fake-dns-route">{t("settings.dns.source")}</FieldLabel>
-            <Select value={source} disabled={out} onValueChange={(value) => {
-              const next = routes.find(({ id }) => value === `route:${id}`)
-              form.edit({ route: next?.id ?? "" })
-            }}>
-              <SelectTrigger id="fake-dns-route">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="manual">{t("settings.dns.manual")}</SelectItem>
-                {route && !routes.some(({ id }) => id === route) && (
-                  <SelectItem value={source} disabled>{t("settings.dns.routeUnavailable")}</SelectItem>
-                )}
-                {routes.map(({ id, name }) => <SelectItem key={id} value={`route:${id}`}>{name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            {route && <FieldDescription>{t("settings.dns.routeHelp")}</FieldDescription>}
-          </Field>
-          {!route && <Field>
-            <FieldLabel htmlFor="fake-dns-domains">{t("settings.dns.domains")}</FieldLabel>
-            <Textarea id="fake-dns-domains" value={form.shown.domains} placeholder="example.com" readOnly={out}
-              autoCapitalize="off" spellCheck={false} onChange={(e) => form.edit({ domains: e.target.value })} />
-            <FieldDescription>{t("settings.dns.domainsHelp")}</FieldDescription>
-          </Field>}
-          <p className="text-sm text-muted-foreground">{t("settings.dns.unifi")}</p>
+          {chosen && <div className="flex flex-col gap-1">
+            <p className="text-sm text-muted-foreground">{t("settings.dns.unifi", { client: chosen.slot.name })}</p>
+            {chosen.slot.unifi.fakeIPPolicy === "internetWide" && <ToneNote tone="warn">{t("settings.dns.internetWide")}</ToneNote>}
+            {chosen.slot.unifi.fakeIPPolicy === "noKillSwitch" && <ToneNote tone="warn">{t("settings.dns.noKillSwitch")}</ToneNote>}
+            {chosen.slot.unifi.fakeIPPolicy === "pool" && <Quiet>{t("settings.dns.poolFound")}</Quiet>}
+          </div>}
         </>}
         {form.refusal?.reason === "dnsSettings" && <FieldError>{form.refusal.message}</FieldError>}
         {noAnswer(form.phase) && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
         {(form.dirty || out) && <div className={SAVE_ROW}>
-          <DraftActions label="FakeIP DNS" busy={out} canSave control={actions.fakeDNS.control} onSave={form.press}
+          <DraftActions label="FakeIP DNS" busy={out} canSave={!form.shown.enabled || chosen !== undefined} control={actions.fakeDNS.control} onSave={form.press}
             onDiscard={form.dirty ? form.discard : undefined} />
           <StillSaving slow={out && form.slow} />
         </div>}

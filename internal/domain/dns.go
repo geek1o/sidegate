@@ -10,22 +10,21 @@ import (
 
 const FakeIPPool = "198.18.0.0/15"
 
-// DNSSettings describes the LAN DNS service. Domains contains manual suffixes, used without a Route.
+// DNSSettings describes the LAN DNS service for a VPN client's route.
 type DNSSettings struct {
-	Enabled  bool    `json:"enabled"`
-	Listen   string  `json:"listen"`
-	Clients  string  `json:"clients"`
-	Upstream string  `json:"upstream"`
-	Domains  string  `json:"domains"`
-	Route    RouteID `json:"route,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Listen    string `json:"listen"`
+	Clients   string `json:"clients"`
+	Upstream  string `json:"upstream"`
+	VPNClient SlotID `json:"vpnClient,omitempty"`
 }
 
 func (s DNSSettings) Normalize() (DNSSettings, error) {
 	s.Listen = strings.TrimSpace(s.Listen)
 	s.Clients = strings.TrimSpace(s.Clients)
 	s.Upstream = strings.TrimSpace(s.Upstream)
-	if len(s.Domains) > 16000 || len(s.Upstream) > 1024 {
-		return s, fmt.Errorf("DNS upstream or domain list is too long")
+	if len(s.Upstream) > 1024 {
+		return s, fmt.Errorf("DNS upstream is too long")
 	}
 	if !s.Enabled {
 		return s, nil
@@ -42,29 +41,9 @@ func (s DNSSettings) Normalize() (DNSSettings, error) {
 	if _, err := s.Resolver(); err != nil {
 		return s, err
 	}
-	if s.Route != "" {
-		if !ValidID(string(s.Route)) {
-			return s, fmt.Errorf("choose an existing route")
-		}
-		return s, nil
+	if !ValidID(string(s.VPNClient)) {
+		return s, fmt.Errorf("choose a VPN client with a route")
 	}
-	domains := []string{}
-	seen := map[string]bool{}
-	for line := range strings.SplitSeq(s.Domains, "\n") {
-		name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(line)), ".")
-		if name == "" || seen[name] {
-			continue
-		}
-		if !dnsName(name) {
-			return s, fmt.Errorf("enter one domain suffix per line (invalid: %q)", name)
-		}
-		domains = append(domains, name)
-		seen[name] = true
-	}
-	if len(domains) == 0 || len(domains) > 512 {
-		return s, fmt.Errorf("enter between 1 and 512 domain suffixes")
-	}
-	s.Domains = strings.Join(domains, "\n")
 	return s, nil
 }
 

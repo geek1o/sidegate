@@ -1424,7 +1424,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 			continue
 		}
 		s := coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: resolved[""],
-			FakeIP: p.dns.Enabled && !t.Slot.Allocation.Host}
+			FakeIP: p.dns.Enabled && t.Slot.ID == p.dns.VPNClient}
 		for _, r := range t.Rules {
 			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}

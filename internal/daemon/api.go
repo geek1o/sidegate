@@ -250,15 +250,37 @@ var clientNames = map[ClientState]string{ClientUnread: "none", ClientNone: "none
 
 // SlotUnifi is what UniFi shows for a slot. Known is false without an API key or before a first pass.
 type SlotUnifi struct {
-	Name      string         `json:"name"`
-	Interface string         `json:"interface"`
-	Known     bool           `json:"known"`
-	Client    string         `json:"client"`
-	Trouble   *ClientTrouble `json:"trouble"`
+	Name         string         `json:"name"`
+	Interface    string         `json:"interface"`
+	Known        bool           `json:"known"`
+	Client       string         `json:"client"`
+	Trouble      *ClientTrouble `json:"trouble"`
+	FakeIPPolicy string         `json:"fakeIPPolicy,omitempty"`
 }
 
 func (c *controller) slotUnifi(row slotRow) SlotUnifi {
-	return SlotUnifi{Name: row.Slot.Intent.Name(), Interface: fmt.Sprintf("pxa%d", row.Slot.Allocation.Ordinal), Known: c.clientsKnown, Client: clientNames[c.clientState(row)], Trouble: c.clientTrouble(row.Slot.ID)}
+	state := c.clientState(row)
+	view := SlotUnifi{Name: row.Slot.Intent.Name(), Interface: fmt.Sprintf("pxa%d", row.Slot.Allocation.Ordinal), Known: c.clientsKnown, Client: clientNames[state], Trouble: c.clientTrouble(row.Slot.ID)}
+	if state != ClientPresent {
+		return view
+	}
+	for _, rule := range c.owned[row.Slot.ID].Routes {
+		if !rule.Enabled {
+			continue
+		}
+		if rule.InternetWide {
+			view.FakeIPPolicy = "internetWide"
+			break
+		}
+		if rule.FakeIPPool {
+			if rule.KillSwitch != nil && *rule.KillSwitch {
+				view.FakeIPPolicy = "pool"
+			} else if view.FakeIPPolicy == "" {
+				view.FakeIPPolicy = "noKillSwitch"
+			}
+		}
+	}
+	return view
 }
 
 func (c *controller) clientTrouble(slot domain.SlotID) *ClientTrouble {

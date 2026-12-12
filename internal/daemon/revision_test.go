@@ -49,9 +49,15 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 	}{
 		{name: "a settings save", command: func() Command { return settings(60) }},
 		{name: "a settings save of what is stored", command: func() Command { return settings(0) }},
-		{name: "FakeIP DNS enabled", command: func() Command {
+		{name: "FakeIP DNS enabled", prepare: func() {
+			r.single("dns-list", "DNS list", "https://example.com/dns", "example.com")
+			if err := r.saveRoute("dns-route", "DNS", domain.DirectExit(), nil, on("dns-list", domain.BlockExit())); err != nil {
+				t.Fatal(err)
+			}
+			r.putSlot("dns-client", exitIntent(t, "DNS client", domain.RouteExit("dns-route")))
+		}, command: func() Command {
 			return putDNS{expected: r.c.state.settingsRevision, settings: domain.DNSSettings{
-				Enabled: true, Listen: "192.168.10.1", Clients: "192.168.10.0/24", Upstream: "tls://one.one.one.one", Domains: "example.com",
+				Enabled: true, Listen: "192.168.10.1", Clients: "192.168.10.0/24", Upstream: "tls://one.one.one.one", VPNClient: "dns-client",
 			}}
 		}},
 		{name: "the update check turned off", command: func() Command { return PutCheckForUpdates{On: false} }},

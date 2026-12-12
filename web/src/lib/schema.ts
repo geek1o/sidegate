@@ -161,6 +161,7 @@ export const SlotUnifi = z.strictObject({
   known: z.boolean(),
   client: z.enum(["present", "disabled", "deleted", "none"]),
   trouble: ClientTrouble.nullable(),
+  fakeIPPolicy: z.enum(["noKillSwitch", "pool", "internetWide"]).optional(),
 })
 export type SlotUnifi = z.infer<typeof SlotUnifi>
 
@@ -843,8 +844,7 @@ export const FakeDNS = z.strictObject({
   listen: z.string(),
   clients: z.string(),
   upstream: z.string(),
-  domains: z.string(),
-  route: RouteId.or(z.literal("")).optional(),
+  vpnClient: SlotId.or(z.literal("")).optional(),
 })
 export type FakeDNS = z.infer<typeof FakeDNS>
 

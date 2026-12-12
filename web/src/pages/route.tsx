@@ -9,7 +9,7 @@ import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { Fact } from "@/components/card"
+import { Fact, TextLink } from "@/components/card"
 import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -217,11 +217,11 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }, [linked])
 
   const full = rules.length >= MAX_RULES
-  const addRule = () => {
+  const addRule = (direct = false) => {
     if (out || full) return
     const rule = blankRule()
     setEditing(rule.key)
-    setRules([...rules, rule])
+    setRules(direct ? [{ ...rule, exit: { kind: "direct" } }, ...rules] : [...rules, rule])
   }
   const moveRule = (from: number, to: number) => {
     if (out || to === from || to < 0 || to >= rules.length) return
@@ -381,6 +381,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           {matchError !== null ? (
             <ToneNote tone="warn" role="status" data-slot="test-status">{testFailedWords(matchError)}</ToneNote>
           ) : earlier !== undefined && <Quiet>{t("route.earlierDomain", { n: earlier + 1 })}</Quiet>}
+          {!full && <TextLink aria-disabled={out || undefined} onClick={() => addRule(true)}>
+            <PlusIcon className="mr-1 size-4" aria-hidden />{t("route.addDirectException")}
+          </TextLink>}
         </div>
 
         <div className="flex flex-col gap-2">
@@ -405,7 +408,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               {t("route.limitReached", { max: MAX_RULES })}
             </p>
           ) : (
-            <button type="button" data-add-rule aria-disabled={out || undefined} onClick={() => { if (!out) addRule() }}
+            <button type="button" data-add-rule aria-disabled={out || undefined} onClick={() => addRule()}
               className={cn(ADD_RULE, dimmed && DIM)}>
               <PlusIcon aria-hidden />{t("route.addRule")}
             </button>

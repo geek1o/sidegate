@@ -329,10 +329,12 @@ func (c *Client) deleteNetwork(ctx context.Context, id string) error {
 
 // Route is a Policy Table entry that targets a network.
 type Route struct {
-	ID, Name string
-	Kind     RouteKind
-	Target   domain.NetworkID
-	Enabled  bool
+	ID, Name     string
+	Kind         RouteKind
+	Target       domain.NetworkID
+	Enabled      bool
+	InternetWide bool
+	FakeIPPool   bool
 	// KillSwitch is read from the route, and this product never writes it. It is nil on
 	// a route with no such field, such as a static route, and on a traffic route that
 	// names this network some other way than network_id.
@@ -388,14 +390,35 @@ func (c *Client) routes(ctx context.Context, targets map[string]bool) ([]Route, 
 			for target := range hits {
 				enabled, stated := entry["enabled"].(bool)
 				route := Route{ID: text(entry, "_id"), Name: routeName(entry), Kind: store.kind, Target: domain.NetworkID(target), Enabled: enabled || !stated}
-				if blocks, ok := entry[killSwitchField].(bool); ok && store.kind == TrafficRoute && text(entry, "network_id") == target {
-					route.KillSwitch = &blocks
+				if store.kind == TrafficRoute && text(entry, "network_id") == target {
+					if blocks, ok := entry[killSwitchField].(bool); ok {
+						route.KillSwitch = &blocks
+					}
+					route.InternetWide = text(entry, "matching_target") == "INTERNET"
+					route.FakeIPPool = hasFakeIPDestination(entry)
 				}
 				found = append(found, route)
 			}
 		}
 	}
 	return found, nil
+}
+
+// hasFakeIPDestination recognizes a traffic policy that covers the whole pool on every port.
+func hasFakeIPDestination(entry map[string]any) bool {
+	if text(entry, "matching_target") != "IP" {
+		return false
+	}
+	addresses, _ := entry["ip_addresses"].([]any)
+	for _, value := range addresses {
+		address, _ := value.(map[string]any)
+		ports, _ := address["ports"].([]any)
+		ranges, _ := address["port_ranges"].([]any)
+		if text(address, "ip_or_subnet") == domain.FakeIPPool && len(ports) == 0 && len(ranges) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) v2(ctx context.Context, op, path string) (json.RawMessage, error) {

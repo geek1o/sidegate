@@ -78,15 +78,6 @@ func dnsPolicyRules(want corePlan) []obj {
 		}
 		rules = append(rules, rule)
 	}
-	if want.DNS.Route == "" {
-		names := []string{}
-		for suffix := range strings.SplitSeq(want.DNS.Domains, "\n") {
-			names = append(names, "domain:"+suffix)
-		}
-		add("hijack", names)
-		add("direct", nil)
-		return rules
-	}
 	for _, rule := range want.DNSRoute.Rules {
 		add(dnsAction(rule.Exit), []string{siteRef(rule.Digest)})
 	}

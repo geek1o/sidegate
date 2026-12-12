@@ -37,7 +37,7 @@ func dnsTag(s domain.DNSSettings) string {
 		return ""
 	}
 	// Listener identity changes only for its address and client scope.
-	s.Upstream, s.Domains, s.Route = "", "", ""
+	s.Upstream, s.VPNClient = "", ""
 	return fmt.Sprintf("%s%x", dnsTagPrefix, sha256.Sum256(marshal(s)))
 }
 
@@ -54,9 +54,7 @@ func dnsRouting(w corePlan) []obj {
 	rules := []obj{{"ruleTag": tag, "inboundTag": []string{tag}, "sourceIP": []string{w.DNS.Clients}, "outboundTag": dnsOutboundTag(w)}}
 	var inboundTags []string
 	for _, s := range w.sorted() {
-		if s.FakeIP {
-			inboundTags = append(inboundTags, matchedInbounds(s.ID)...)
-		}
+		inboundTags = append(inboundTags, matchedInbounds(s.ID)...)
 	}
 	if len(inboundTags) > 0 {
 		rules = append(rules, obj{"ruleTag": dnsFakeMiss, "inboundTag": inboundTags,

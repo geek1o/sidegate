@@ -325,9 +325,6 @@ func (cmd DeleteRoute) perform(c *controller, s *stage) error {
 	if used := c.world.routeUsedBy(cmd.ID); len(used) > 0 {
 		return c.refuseReferenced("This route", used, "Change their Exit first.")
 	}
-	if dns := c.state.settings.FakeDNS; dns.Enabled && dns.Route == cmd.ID {
-		return refuse(KindReferenced, RefusedInUse, "Choose another route in FakeIP DNS before deleting this route.")
-	}
 	key := retiredRoute(cmd.ID)
 	s.tx.DeletedRoutes = []domain.RouteID{cmd.ID}
 	s.tx.Retired = map[string]uint64{key: uint64(current.Revision)}

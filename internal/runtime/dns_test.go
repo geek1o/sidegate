@@ -24,12 +24,9 @@ import (
 )
 
 func TestDNSRedirectIsScopedToTheAddressInterfaceAndClients(t *testing.T) {
-	s, err := (domain.DNSSettings{Enabled: true, Listen: "192.168.10.1", Clients: "192.168.10.23/32", Upstream: "tls://one.one.one.one", Domains: "Example.com."}).Normalize()
+	s, err := (domain.DNSSettings{Enabled: true, Listen: "192.168.10.1", Clients: "192.168.10.23/32", Upstream: "tls://one.one.one.one", VPNClient: "one"}).Normalize()
 	if err != nil {
 		t.Fatal(err)
-	}
-	if s.Domains != "example.com" {
-		t.Fatalf("normalized domains: %q", s.Domains)
 	}
 	iface := dnsInterface(s, map[string][]netip.Prefix{
 		"br10": {netip.MustParsePrefix("192.168.10.1/24")},
@@ -86,8 +83,16 @@ func TestLiveFakeIPDNS(t *testing.T) {
 	relayPort := dnsTestRelay(t, ctx)
 	port := freeTCPPort(t)
 	dataPort := freeTCPPort(t)
-	s := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", Domains: "proxy.test"}
-	plan := corePlan{DNS: s, Slots: []coreSlot{{ID: "one", FakeIP: true}}}
+	s := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", VPNClient: "one"}
+	digest := digestOf("aa")
+	plan := corePlan{DNS: s, Slots: []coreSlot{{ID: "one", FakeIP: true}}, DNSRoute: DNSRoute{
+		Default: domain.DirectExit(),
+		Rules:   []DNSRule{{Digest: digest, Domains: []string{"domain:proxy.test"}, Exit: domain.ServerExit("example")}},
+	}}
+	geo := &xray{geoDir: t.TempDir()}
+	if err := geo.syncGeo(plan); err != nil {
+		t.Fatal(err)
+	}
 	in, out := dnsInbound(s), dnsOutbound(plan)
 	in["listen"], in["port"] = "127.0.0.1", port
 	out["settings"].(obj)["rewritePort"] = relayPort
@@ -100,14 +105,14 @@ func TestLiveFakeIPDNS(t *testing.T) {
 		io.WriteString(w, "fake address recovered")
 	}))
 	defer server.Close()
-	startXray(t, obj{
+	startXrayEnv(t, obj{
 		"dns":      obj{"servers": []string{"fakedns", "localhost"}},
 		"fakedns":  obj{"ipPool": domain.FakeIPPool, "poolSize": 65535},
 		"inbounds": []obj{in, data},
 		"outbounds": []obj{{"tag": blockTag, "protocol": "blackhole"}, out,
 			{"tag": "echo", "protocol": "freedom", "settings": obj{"redirect": strings.TrimPrefix(server.URL, "http://")}}},
 		"routing": obj{"rules": rules},
-	})
+	}, []string{assetEnv(geo.geoDir)})
 
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	ask := func(network, name string, rr uint16) []byte {
@@ -167,7 +172,7 @@ func TestLiveRouteDNSUsesRuleOrderAndRefreshesInPlace(t *testing.T) {
 	port, apiPort := freeTCPPort(t), freeTCPPort(t)
 	apiAddress := fmt.Sprintf("127.0.0.1:%d", apiPort)
 	geo := &xray{geoDir: t.TempDir()}
-	dns := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", Route: "main"}
+	dns := domain.DNSSettings{Enabled: true, Clients: "127.0.0.1/32", VPNClient: "one"}
 	old := corePlan{DNS: dns, DNSRoute: DNSRoute{
 		Default: domain.DirectExit(),
 		Rules: []DNSRule{

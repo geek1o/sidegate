@@ -459,10 +459,20 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}
 
 	var body []byte
+	var legacyDNS struct {
+		FakeDNS struct {
+			Route domain.RouteID `json:"route"`
+		} `json:"fakeDNS"`
+	}
 	switch err := s.writer.QueryRowContext(ctx, `SELECT body FROM settings WHERE id=1`).Scan(&body); {
 	case err == nil:
 		if err := json.Unmarshal(body, &state.settings); err != nil {
 			return state, none, noGroups, noRoutes, fmt.Errorf("settings: %w", err)
+		}
+		if state.settings.FakeDNS.Enabled && state.settings.FakeDNS.VPNClient == "" {
+			if err := json.Unmarshal(body, &legacyDNS); err != nil {
+				return state, none, noGroups, noRoutes, fmt.Errorf("legacy DNS settings: %w", err)
+			}
 		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return state, none, noGroups, noRoutes, err
@@ -703,6 +713,14 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.pending[key] = sw
 		return nil
 	})
+	if migrated := recoverDNS(state.settings.FakeDNS, legacyDNS.FakeDNS.Route, state.slots); migrated != state.settings.FakeDNS && err == nil {
+		state.settings.FakeDNS = migrated
+		state.settingsRevision++
+		err = s.commit(ctx, transaction{
+			Settings: &state.settings,
+			Meta:     map[string]uint64{"settings_revision": state.settingsRevision},
+		})
+	}
 	return state, catalogue, groups, routesByID, err
 }
 
