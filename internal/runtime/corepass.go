@@ -165,7 +165,7 @@ func (p corePlan) others(rules []routeRule) others {
 		planned[s.ID] = true
 	}
 	for _, r := range slotRules(rules) {
-		if slices.Contains(dnsRules, r) {
+		if slices.Contains(dnsRules, r) || p.DNS.Enabled && r.RuleTag == dnsTag(p.DNS) && strings.HasPrefix(r.Outbound, dnsOutPrefix) {
 			continue
 		}
 		id, ours := ruleSlot(r.RuleTag)
@@ -410,6 +410,15 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 
 	var missing []domain.ServerRef
 	held := setOf(obs.outbounds)
+	if want.DNS.Enabled {
+		tag := dnsOutboundTag(want)
+		if !held[tag] {
+			if err := c.addConfig(ctx, noSlot, "ado", obj{"outbounds": []obj{dnsOutbound(want)}}); err != nil {
+				return nil, fmt.Errorf("load DNS policy: %w", err)
+			}
+			steps = append(steps, "core add outbound "+tag)
+		}
+	}
 	for _, ref := range want.Remark {
 		server, ok := want.Servers[ref]
 		if !ok || !held[outboundTag(ref)] {
@@ -572,7 +581,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	}
 	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: true}
 	if want.DNS.Enabled {
-		keepOut[dnsTag(want.DNS)] = true
+		keepOut[dnsOutboundTag(want)] = true
 	}
 	outbounds, err := renderOutbounds(want, installed)
 	if err != nil {
@@ -856,9 +865,9 @@ func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, p
 	var env []string
 	if command == "adrules" {
 		args = append(args, rulesTimeout)
-		if c.x.geoDir != "" {
-			env = []string{assetEnv(c.x.geoDir)}
-		}
+	}
+	if (command == "adrules" || command == "ado") && c.x.geoDir != "" {
+		env = []string{assetEnv(c.x.geoDir)}
 	}
 	args = append(args, "stdin:")
 	_, err = c.x.runEnv(ctx, env, body, c.x.binary, args...)

@@ -10,13 +10,14 @@ import (
 
 const FakeIPPool = "198.18.0.0/15"
 
-// DNSSettings describes the LAN DNS service. Domains contains one domain suffix per line.
+// DNSSettings describes the LAN DNS service. Domains contains manual suffixes, used without a Route.
 type DNSSettings struct {
-	Enabled  bool   `json:"enabled"`
-	Listen   string `json:"listen"`
-	Clients  string `json:"clients"`
-	Upstream string `json:"upstream"`
-	Domains  string `json:"domains"`
+	Enabled  bool    `json:"enabled"`
+	Listen   string  `json:"listen"`
+	Clients  string  `json:"clients"`
+	Upstream string  `json:"upstream"`
+	Domains  string  `json:"domains"`
+	Route    RouteID `json:"route,omitempty"`
 }
 
 func (s DNSSettings) Normalize() (DNSSettings, error) {
@@ -40,6 +41,12 @@ func (s DNSSettings) Normalize() (DNSSettings, error) {
 	s.Clients = clients.Masked().String()
 	if _, err := s.Resolver(); err != nil {
 		return s, err
+	}
+	if s.Route != "" {
+		if !ValidID(string(s.Route)) {
+			return s, fmt.Errorf("choose an existing route")
+		}
+		return s, nil
 	}
 	domains := []string{}
 	seen := map[string]bool{}

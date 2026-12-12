@@ -164,6 +164,7 @@ func leads(rules []routeRule, tags []string) bool {
 
 type corePlan struct {
 	DNS      domain.DNSSettings
+	DNSRoute DNSRoute
 	Mixed    mixedPlan
 	Servers  map[domain.ServerRef]domain.Server
 	Slots    []coreSlot                         // Serving slots only.
@@ -630,7 +631,7 @@ func render(want corePlan, sockets string) ([]byte, error) {
 		return nil, err
 	}
 	if want.DNS.Enabled {
-		outbounds = append(outbounds, dnsOutbound(want.DNS))
+		outbounds = append(outbounds, dnsOutbound(want))
 	}
 	config := obj{
 		"log": obj{"loglevel": "warning", "access": "none"},
@@ -762,6 +763,7 @@ func rulesKey(want corePlan) string {
 	h := sha256.New()
 	if want.DNS.Enabled {
 		fmt.Fprintln(h, dnsTag(want.DNS))
+		fmt.Fprintln(h, dnsOutboundTag(want))
 	}
 	for _, s := range want.sorted() {
 		fmt.Fprintf(h, "slot %s\n", s.ID)

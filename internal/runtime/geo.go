@@ -145,6 +145,9 @@ func (x *xray) syncGeo(want corePlan) error {
 			}
 		}
 	}
+	for _, rule := range want.DNSRoute.Rules {
+		add(geoFile{name: siteDat(rule.Digest), domains: rule.Domains})
+	}
 	if len(missing) == 0 {
 		return nil
 	}
@@ -217,6 +220,9 @@ func (x *xray) pruneGeo(want corePlan) {
 		return
 	}
 	keep := map[string]bool{}
+	for _, rule := range want.DNSRoute.Rules {
+		keep[siteDat(rule.Digest)] = true
+	}
 	for _, s := range want.Slots {
 		for _, r := range s.Rules {
 			if len(r.Domains) > 0 {

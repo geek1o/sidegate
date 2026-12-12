@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
@@ -307,7 +308,7 @@ function Analytics({ onDraft }: { onDraft: OnDraft }) {
   return <AnalyticsCard choices={<NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
-const EMPTY_DNS: FakeDNS = { enabled: false, listen: "", clients: "", upstream: "", domains: "" }
+const EMPTY_DNS: FakeDNS = { enabled: false, listen: "", clients: "", upstream: "", domains: "", route: "" }
 
 const FAKE_DNS: Form<FakeDNS, FakeDNS, SettingsView> = {
   action: actions.fakeDNS,
@@ -315,7 +316,7 @@ const FAKE_DNS: Form<FakeDNS, FakeDNS, SettingsView> = {
   blank: EMPTY_DNS,
   stored: (data) => {
     const settings = data as SettingsView | undefined
-    return settings ? { value: settings.fakeDNS ?? EMPTY_DNS, revision: settings.revision } : null
+    return settings ? { value: { ...EMPTY_DNS, ...settings.fakeDNS }, revision: settings.revision } : null
   },
   body: (shown) => shown,
   print: (_, value) => String(value),
@@ -323,7 +324,7 @@ const FAKE_DNS: Form<FakeDNS, FakeDNS, SettingsView> = {
   ownsNoAnswer: true,
 }
 
-function FakeDNSForm({ onDraft }: { onDraft: OnDraft }) {
+function FakeDNSForm({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) {
   const form = useForm(FAKE_DNS)
   const out = form.phase === "out"
   const leaves = form.dirty && !out && !noAnswer(form.phase)
@@ -336,6 +337,9 @@ function FakeDNSForm({ onDraft }: { onDraft: OnDraft }) {
     { key: "clients", label: t("settings.dns.clients"), placeholder: "192.168.10.0/24" },
     { key: "upstream", label: t("settings.dns.upstream"), placeholder: "https://dns.google/dns-query" },
   ] as const
+  const routes = state.state === "read" ? state.data.routes : []
+  const route = form.shown.route
+  const source = route ? `route:${route}` : "manual"
   return (
     <Card>
       <CardHeader><CardTitle>FakeIP DNS</CardTitle></CardHeader>
@@ -355,11 +359,30 @@ function FakeDNSForm({ onDraft }: { onDraft: OnDraft }) {
             </Field>
           ))}
           <Field>
+            <FieldLabel htmlFor="fake-dns-route">{t("settings.dns.source")}</FieldLabel>
+            <Select value={source} disabled={out} onValueChange={(value) => {
+              const next = routes.find(({ id }) => value === `route:${id}`)
+              form.edit({ route: next?.id ?? "" })
+            }}>
+              <SelectTrigger id="fake-dns-route">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="manual">{t("settings.dns.manual")}</SelectItem>
+                {route && !routes.some(({ id }) => id === route) && (
+                  <SelectItem value={source} disabled>{t("settings.dns.routeUnavailable")}</SelectItem>
+                )}
+                {routes.map(({ id, name }) => <SelectItem key={id} value={`route:${id}`}>{name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {route && <FieldDescription>{t("settings.dns.routeHelp")}</FieldDescription>}
+          </Field>
+          {!route && <Field>
             <FieldLabel htmlFor="fake-dns-domains">{t("settings.dns.domains")}</FieldLabel>
             <Textarea id="fake-dns-domains" value={form.shown.domains} placeholder="example.com" readOnly={out}
               autoCapitalize="off" spellCheck={false} onChange={(e) => form.edit({ domains: e.target.value })} />
             <FieldDescription>{t("settings.dns.domainsHelp")}</FieldDescription>
-          </Field>
+          </Field>}
           <p className="text-sm text-muted-foreground">{t("settings.dns.unifi")}</p>
         </>}
         {form.refusal?.reason === "dnsSettings" && <FieldError>{form.refusal.message}</FieldError>}
@@ -455,7 +478,7 @@ export function SettingsPage() {
     <>
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
-      {settings.state === "read" && <FakeDNSForm onDraft={onDNS} />}
+      {settings.state === "read" && <FakeDNSForm state={state} onDraft={onDNS} />}
       {settings.state === "read" && <MixedProxyForm state={state} onDraft={onMixed} />}
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />

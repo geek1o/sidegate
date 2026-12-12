@@ -100,6 +100,7 @@ type Plan struct {
 	removals   []domain.Slot
 	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
 	dns        domain.DNSSettings
+	dnsRoute   DNSRoute
 	mixed      mixedTarget
 }
 
@@ -180,8 +181,8 @@ func (p Plan) WithHost(scope domain.HostScope) Plan {
 	return p
 }
 
-func (p Plan) WithDNS(settings domain.DNSSettings) Plan {
-	p.dns = settings
+func (p Plan) WithDNS(settings domain.DNSSettings, route DNSRoute) Plan {
+	p.dns, p.dnsRoute = settings, route
 	return p
 }
 
@@ -884,6 +885,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	if relayErr != nil {
 		// Keep ordinary DNS and routing available while the optional relay cannot bind.
 		plan.dns = domain.DNSSettings{}
+		plan.dnsRoute = DNSRoute{}
 	}
 	cp := w.corePlan(plan, now, book)
 	full := fullKey(cp)
@@ -1395,7 +1397,7 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 // route is dropped in the core while its slot has one that isn't. A slot with none stays out, so it
 // stays closed. A nil book means nothing could be read, and then the plan stands as it is.
 func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
-	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes(), DNS: p.dns}
+	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes(), DNS: p.dns, DNSRoute: p.dnsRoute}
 	for ref, l := range draining {
 		cp.Draining = append(cp.Draining, ref)
 		cp.Servers[ref] = l.server
